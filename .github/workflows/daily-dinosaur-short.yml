@@ -1,0 +1,77 @@
+name: Daily Hindi Dinosaur Short
+
+on:
+  schedule:
+    - cron: "30 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-dinosaur-short
+  cancel-in-progress: false
+
+jobs:
+  create-and-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install FFmpeg and Hindi font
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg fonts-noto-core
+
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run tests
+        run: python -m unittest discover -s tests
+
+      - name: Check YouTube secrets
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: |
+          if [ -z "$YOUTUBE_CLIENT_ID" ]; then
+            echo "::error::Missing GitHub Actions secret YOUTUBE_CLIENT_ID; follow README setup."
+            exit 1
+          fi
+          if [ -z "$YOUTUBE_CLIENT_SECRET" ]; then
+            echo "::error::Missing GitHub Actions secret YOUTUBE_CLIENT_SECRET; follow README setup."
+            exit 1
+          fi
+          if [ -z "$YOUTUBE_REFRESH_TOKEN" ]; then
+            echo "::error::Missing GitHub Actions secret YOUTUBE_REFRESH_TOKEN; follow README setup."
+            exit 1
+          fi
+
+      - name: Generate the Short
+        run: python src/generate_short.py --output artifacts
+
+      - name: Upload to YouTube
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY_STATUS: ${{ vars.YOUTUBE_PRIVACY_STATUS }}
+        run: python src/upload_to_youtube.py --video-dir artifacts
+
+      - name: Save generated video
+        if: always() && hashFiles('artifacts/*.mp4') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-hindi-dinosaur-short-${{ github.run_id }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 14
